@@ -22,31 +22,47 @@ validate_identity_snapshot() {
     for KEY in brand manufacturer marketing marketing_name device_name tech_model model device product board platform soc_model soc_manufacturer fingerprint os release sdk security_patch; do
         # A literal dot followed by any value is portable across toybox/busybox.
         # Some Android toybox grep builds do not implement the GNU BRE \+ token.
-        grep -q "^persist\.sys\.xsent\.identity\.$KEY=." "$PROP_FILE" 2>/dev/null || return 1
+        grep -qi "^persist\.sys\.[xX][sS][eE][nN][tT]\.identity\.$KEY=." "$PROP_FILE" 2>/dev/null || return 1
     done
-    OS_VALUE="$(sed -n 's/^persist\.sys\.xsent\.identity\.os=//p' "$PROP_FILE" | tail -n 1)"
-    RELEASE_VALUE="$(sed -n 's/^persist\.sys\.xsent\.identity\.release=//p' "$PROP_FILE" | tail -n 1)"
+    OS_VALUE="$(sed -n -e 's/^[pP][eE][rR][sS][iI][sS][tT]\.[sS][yY][sS]\.[xX][sS][eE][nN][tT]\.identity\.os=//p' "$PROP_FILE" | tail -n 1)"
+    RELEASE_VALUE="$(sed -n -e 's/^[pP][eE][rR][sS][iI][sS][tT]\.[sS][yY][sS]\.[xX][sS][eE][nN][tT]\.identity\.release=//p' "$PROP_FILE" | tail -n 1)"
     [ "$OS_VALUE" = "$RELEASE_VALUE" ]
 }
 
 clear_stale_identity() {
     PROP_FILE="$1"
-    resetprop 2>/dev/null | sed -n 's/^\[\(persist\.sys\.xsent\.identity\.[^]]*\)\]:.*/\1/p' | while IFS= read -r KEY; do
+    # Drop the previous boot's identity before resetprop -f republishes it.
+    # A key present in both profiles must not keep its old RAM value.
+    resetprop 2>/dev/null | sed -n 's/^\[\(persist\.sys\.[xX][sS][eE][nN][tT]\.[^]]*\)\]:.*/\1/p' | while IFS= read -r KEY; do
         case "$KEY" in
-            persist.sys.xsent.identity.physical_*) continue ;;
+            persist.sys.[xX][sS][eE][nN][tT].identity.physical_*) continue ;;
+            persist.sys.[xX][sS][eE][nN][tT].auth.*) continue ;;
         esac
-        grep -Fq "$KEY=" "$PROP_FILE" 2>/dev/null || resetprop --delete "$KEY" 2>/dev/null || true
+        resetprop --delete "$KEY" 2>/dev/null || true
     done
+    : "$PROP_FILE"
 }
 
-get_id() { resetprop "persist.sys.xsent.identity.$1" 2>/dev/null; }
-get_flag() { resetprop "persist.sys.xsent.$1" 2>/dev/null; }
+get_id() {
+    resetprop "persist.sys.xsent.identity.$1" 2>/dev/null
+}
+get_flag() {
+    resetprop "persist.sys.xsent.$1" 2>/dev/null
+}
 
 system_sync_enabled() {
     case "$(get_flag system_sync_mode | tr '[:upper:]' '[:lower:]')" in
-        off|0|false|no) return 1 ;;
-        *) return 0 ;;
+        on|1|true|yes) return 0 ;;
+        *) return 1 ;;
     esac
+}
+
+# Profiles created by the older Sentinel module can survive in resetprop RAM
+# after a module upgrade.  They must never coexist with the XSent snapshot.
+clear_legacy_sentinel_identity() {
+    resetprop 2>/dev/null | sed -n 's/^\[\(persist\.sys\.sentinel\.[^]]*\)\]:.*/\1/p' | while IFS= read -r KEY; do
+        resetprop --delete "$KEY" 2>/dev/null || true
+    done
 }
 
 purge_legacy_sdk_flag() {
@@ -102,17 +118,41 @@ load_xsent_props() {
     PROP_FILE="$1"
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
-            persist.sys.xsent.*=*) ;;
+            persist.sys.[xX][sS][eE][nN][tT].*=*) ;;
             *) continue ;;
         esac
         KEY="${line%%=*}"
         VALUE="${line#*=}"
-        resetprop "$KEY" "$VALUE" 2>/dev/null || true
+        resetprop -n "$KEY" "$VALUE" 2>/dev/null || resetprop "$KEY" "$VALUE" 2>/dev/null || true
     done < "$PROP_FILE"
+}
+
+purge_legacy_sim_props() {
+    # Strip hardcoded global RIL / SIM / Radio properties from snapshot prop
+    # files so RILD, CarrierConfig, IMS, and WifiCountryCode always read real
+    # modem state (prevents "No SIM" / unreadable SIM and 5GHz Wi-Fi lockouts).
+    for PROP_FILE in "$CONFIG_PROP" "$RUNTIME_PROP" "$DEFAULT_PROP" /data/local/tmp/XSent_runtime.prop; do
+        [ -f "$PROP_FILE" ] || continue
+        sed -i \
+            -e '/^gsm\.sim\./d' \
+            -e '/^gsm\.operator\./d' \
+            -e '/^gsm\.baseband\./d' \
+            -e '/^gsm\.version\.baseband/d' \
+            -e '/^persist\.radio\.imei/d' \
+            -e '/^persist\.vendor\.radio\.imei/d' \
+            -e '/^persist\.radio\.version=/d' \
+            -e '/^ril\.imei/d' \
+            -e '/^ril\.meid/d' \
+            -e '/^ril\.imeisv/d' \
+            -e '/^ril\.baseband\.version=/d' \
+            -e '/^ro\.ril\.oem\.imei/d' \
+            "$PROP_FILE" 2>/dev/null || true
+    done
 }
 
 purge_legacy_sdk_flag
 purge_legacy_boot_state
+purge_legacy_sim_props
 [ "$(get_flag safe_test_mode)" = "on" ] && exit 0
 
 # Seed the selected synchronization layer from the active snapshot.
@@ -127,41 +167,43 @@ fi
 
 [ -n "$ACTIVE_PROP" ] || exit 0
 validate_identity_snapshot "$ACTIVE_PROP" || exit 0
+
+# Do not let a profile left by the old Sentinel branding win in a framework
+# reader after XSent becomes the authoritative module.
+resetprop 2>/dev/null | sed -n 's/^\[\(persist\.sys\.sentinel\.identity\.[^]]*\)\]:.*/\1/p' | while IFS= read -r KEY; do
+    resetprop --delete "$KEY" 2>/dev/null || true
+done
 clear_stale_identity "$ACTIVE_PROP"
 
-FILE_SYNC_MODE="$(sed -n 's/^persist\.sys\.xsent\.system_sync_mode=//p' "$ACTIVE_PROP" | tail -n 1 | tr '[:upper:]' '[:lower:]')"
-case "$FILE_SYNC_MODE" in
-    off|0|false|no)
-        load_xsent_props "$ACTIVE_PROP"
-        if [ -r "$MODDIR/scripts/restore_fast_baseline.sh" ]; then
-            . "$MODDIR/scripts/restore_fast_baseline.sh"
-            restore_fast_baseline
-        fi
-        ;;
-    *) resetprop -f "$ACTIVE_PROP" 2>/dev/null || true ;;
-esac
+# Keep the rebranded XSent namespace interoperable with the Sentinel-era
+# lowercase helpers loaded below. This must happen before mode/core checks.
+load_xsent_props "$ACTIVE_PROP"
+clear_legacy_sentinel_identity
 
-# XSent reads this world-readable mirror from every scoped app process.
+    # persist.sys.xsent.* properties are safely published via load_xsent_props above.
+    # We do NOT run resetprop -f on ACTIVE_PROP to avoid overwriting host OS version/SDK.
+
+# Keep runtime mirrors and caller target lists readable by root/radio. Hide
+# lists remain root-only because they are concealment policy.
+cp -f "$ACTIVE_PROP" /data/local/tmp/xsent_runtime.prop 2>/dev/null || true
 cp -f "$ACTIVE_PROP" /data/local/tmp/XSent_runtime.prop 2>/dev/null || true
 [ -f "$CONFIG_DIR/target.txt" ] && cp -f "$CONFIG_DIR/target.txt" /data/local/tmp/xsent_targets.list 2>/dev/null || true
 [ -f "$CONFIG_DIR/shield_blacklist.txt" ] && cp -f "$CONFIG_DIR/shield_blacklist.txt" /data/local/tmp/xsent_hide.list 2>/dev/null || true
-chmod 666 /data/local/tmp/XSent_runtime.prop /data/local/tmp/xsent_targets.list /data/local/tmp/xsent_hide.list 2>/dev/null || true
-chcon u:object_r:shell_data_file:s0 /data/local/tmp/XSent_runtime.prop /data/local/tmp/xsent_targets.list /data/local/tmp/xsent_hide.list 2>/dev/null || true
+chown root:radio /data/local/tmp/xsent_runtime.prop /data/local/tmp/XSent_runtime.prop 2>/dev/null || true
+chmod 0640 /data/local/tmp/xsent_runtime.prop /data/local/tmp/XSent_runtime.prop 2>/dev/null || true
+chown root:radio /data/local/tmp/xsent_targets.list 2>/dev/null || true
+chmod 0640 /data/local/tmp/xsent_targets.list 2>/dev/null || true
+chown root:root /data/local/tmp/xsent_hide.list 2>/dev/null || true
+chmod 0600 /data/local/tmp/xsent_hide.list 2>/dev/null || true
+chcon u:object_r:system_file:s0 /data/local/tmp/xsent_runtime.prop /data/local/tmp/XSent_runtime.prop /data/local/tmp/xsent_targets.list /data/local/tmp/xsent_hide.list 2>/dev/null || true
 
-# Native property layer is active only in Synchronize System mode.
-if system_sync_enabled; then
-    # 1. Global Props (for OS < 15 / Global resetprop)
-    [ -f "$MODDIR/global/global_props.sh" ] && . "$MODDIR/global/global_props.sh" && apply_global_props "$ACTIVE_PROP"
+# Never leave a root-level system.prop in the Magisk/KSU module directory.
+rm -f "$MODDIR/system.prop" 2>/dev/null || true
 
-    # 2. Core Identity & Treble Partitions
-    [ -f "$MODDIR/core/identity.sh" ] && . "$MODDIR/core/identity.sh" && apply_identity
-
-    # 3. Core Hardware (Bootloader & Radio/Baseband)
-    [ -f "$MODDIR/core/hardware.sh" ] && . "$MODDIR/core/hardware.sh" && apply_hardware
-
-    # 4. Samsung Knox & CSC
-    [ -f "$MODDIR/core/knox_csc.sh" ] && . "$MODDIR/core/knox_csc.sh" && apply_knox_csc
-fi
+# Global ro.* / vendor.* / settings / ROM-leak mutations in Synchronize System
+# mode are deferred to service.sh (after sys.boot_completed=1). Running them
+# synchronously in post-fs-data before HALs, keystore2, and system_server start
+# causes bootloops on KernelSU/APatch and spawns `settings` before Android is up.
 
 # 5. Verified Boot & Lock State Cloak
 # Global boot-state spoofing is DISABLED by default. Applying
@@ -176,14 +218,15 @@ if [ "$(resetprop persist.sys.xsent.spoof_verified_boot 2>/dev/null)" = "on" ]; 
     [ -f "$MODDIR/global/verified_boot.sh" ] && . "$MODDIR/global/verified_boot.sh" && apply_verified_boot
 fi
 
-# 6. Shield & Hide Root / Anti-Detection
-[ -f "$MODDIR/shield/hide_root.sh" ] && . "$MODDIR/shield/hide_root.sh"
+# 6. Shield & Anti-Detection (run in subshell so exit 0 inside never aborts post-fs-data)
+[ -f "$MODDIR/shield/hide_root.sh" ] && MODDIR="$MODDIR" sh "$MODDIR/shield/hide_root.sh" || true
 
 # 7. Framework Scope Synchronization
 [ -f "$MODDIR/framework/scope_sync.sh" ] && . "$MODDIR/framework/scope_sync.sh" && sync_lsposed_scope
 
-# 8. Play Integrity & Keybox Isolation
-[ -f "$MODDIR/shield/play_integrity.sh" ] && . "$MODDIR/shield/play_integrity.sh"
+# Do not detect or publish a backend here. XSent Framework, Xposed providers,
+# and even the final property area are not ready during post-fs-data. The
+# runtime dispatcher executes from service.sh after boot completion.
 
 if [ -f "$CONFIG_DIR/target.txt" ]; then
     TARGET_COUNT="$(grep -Ev '^[[:space:]]*($|#)' "$CONFIG_DIR/target.txt" 2>/dev/null | wc -l)"

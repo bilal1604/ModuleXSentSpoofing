@@ -1,0 +1,7 @@
+allow system_app system_data_file file { read open getattr }
+allow radio system_data_file file { read open getattr }
+allow system_app shell_data_file dir { search read open getattr }
+allow system_app shell_data_file file { read open getattr }
+allow radio shell_data_file dir { search read open getattr }
+allow radio shell_data_file file { read open getattr }
+

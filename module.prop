@@ -1,6 +1,7 @@
 id=xsent-spoof
-name=XSent Spoof
+name=XSent Spoofing
 version=1.0.0
 versionCode=1
 author=XCMEI INDONESIA
 description=Safe device identity spoofing with XSent Spoof or external/ROM Play Integrity manager mode.
+

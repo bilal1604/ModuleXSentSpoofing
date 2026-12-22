@@ -11,6 +11,7 @@ persist.sys.xsent.spoof_serial=on
 persist.sys.xsent.spoof_imei=on
 persist.sys.xsent.spoof_device_id=on
 persist.sys.xsent.spoof_adb=on
+persist.sys.xsent.hide_adb=on
 persist.sys.xsent.spoof_dev_opts=on
 persist.sys.xsent.headless_dev_mode=off
 persist.sys.xsent.spoof_wifi_ssid=off
@@ -42,9 +43,6 @@ persist.sys.xsent.safe_test_mode=off
 # boot state per-process via the XSent hook. Set to "on" only if a specific
 # app needs a global value and you accept the SOTER risk.
 persist.sys.xsent.spoof_verified_boot=off
-persist.sys.xsent.auto_keybox_sync=off
-persist.sys.xsent.keybox_source=local
-persist.sys.xsent.manage_play_integrity=off
 
 persist.sys.xsent.spoof_location=off
 persist.sys.xsent.location.lat=0.0

@@ -1,0 +1,22 @@
+# Stock native build identity of the host device.
+#
+# XSent never publishes these as spoofed values: they must stay equal to the
+# real firmware identity so Android runtime initialisation keeps working.
+# apply_runtime.sh only reads this file to heal a property that some earlier
+# delete left empty (an empty ro.build.version.release makes
+# android.os.Build$VERSION.<clinit> throw ArrayIndexOutOfBoundsException).
+ro.product.brand=Xiaomi
+ro.product.manufacturer=Xiaomi
+ro.product.model=Mi A1
+ro.product.name=tissot
+ro.product.device=tissot
+ro.build.id=TQ3A.230805.001
+ro.build.type=user
+ro.build.tags=release-keys
+ro.build.display.id=TQ3A.230805.001
+ro.build.version.release=13
+ro.build.version.release_or_codename=13
+ro.build.version.codename=REL
+ro.build.version.sdk=33
+ro.build.version.incremental=294090305
+ro.build.fingerprint=xiaomi/tissot/tissot_sprout:13/TQ3A.230805.001/8.1.10:user/release-keys

@@ -1,7 +1,7 @@
 #!/system/bin/sh
-# XSent Spoof Core - Native Identifiers (Android ID, GAID, GSF ID, MAC) Engine
+# XSent Spoof Identifiers - Android ID, GAID, GSF ID and MAC Engine
 
-apply_identifiers() {
+apply_device_identifiers() {
     ANDROID_ID="$(get_id android_id)"
     GAID="$(get_id advertising_id)"
     [ -z "$GAID" ] && GAID="$(get_id gaid)"
@@ -9,11 +9,12 @@ apply_identifiers() {
     WIFI_MAC="$(get_id wifi_mac)"
     BT_MAC="$(get_id bt_mac)"
 
-    # 1. Android ID (SSAID / System Settings)
+    # 1. Android ID (SSAID)
+    # Keep the framework-owned SSAID database untouched. XSent hooks expose
+    # this value to scoped apps; rewriting settings_ssaid.xml globally causes
+    # account churn and was one of the old System Sync bootloop triggers.
     if [ -n "$ANDROID_ID" ]; then
-        settings put secure android_id "$ANDROID_ID" 2>/dev/null || true
-        settings put global android_id "$ANDROID_ID" 2>/dev/null || true
-        settings put system android_id "$ANDROID_ID" 2>/dev/null || true
+        resetprop persist.sys.xsent.identity.android_id "$ANDROID_ID" 2>/dev/null || true
     fi
 
     # 2. Google Advertising ID (GAID / AAID)
@@ -21,20 +22,7 @@ apply_identifiers() {
         resetprop persist.sys.xsent.identity.advertising_id "$GAID" 2>/dev/null
         resetprop persist.sys.xsent.identity.gaid "$GAID" 2>/dev/null
 
-        # Native GMS adid_settings.xml injection
-        for gms_dir in /data/data/com.google.android.gms /data/user/0/com.google.android.gms /data/user_de/0/com.google.android.gms; do
-            if [ -d "$gms_dir/shared_prefs" ]; then
-                cat <<EOF > "$gms_dir/shared_prefs/adid_settings.xml"
-<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<map>
-    <string name="adid_key">$GAID</string>
-    <boolean name="enable_limit_ad_tracking" value="false" />
-</map>
-EOF
-                chmod 660 "$gms_dir/shared_prefs/adid_settings.xml" 2>/dev/null || true
-                chown $(stat -c '%u:%g' "$gms_dir" 2>/dev/null || echo "1000:1000") "$gms_dir/shared_prefs/adid_settings.xml" 2>/dev/null || true
-            fi
-        done
+        [ "${XSENT_COLLECT:-0}" = 1 ] || write_advertising_preferences "$GAID"
     fi
 
     # 3. Google Services Framework ID (GSF ID)
@@ -57,4 +45,24 @@ EOF
     if [ -n "$BT_MAC" ]; then
         resetprop persist.sys.xsent.identity.bt_mac "$BT_MAC" 2>/dev/null
     fi
+}
+
+# Keep file side effects out of the batch preparation phase.
+write_advertising_preferences() {
+    GAID="${1:-$(get_id advertising_id)}"
+    [ -n "$GAID" ] || GAID="$(get_id gaid)"
+    [ -n "$GAID" ] || return 0
+    for gms_dir in /data/data/com.google.android.gms /data/user/0/com.google.android.gms /data/user_de/0/com.google.android.gms; do
+        if [ -d "$gms_dir/shared_prefs" ]; then
+            cat <<EOF > "$gms_dir/shared_prefs/adid_settings.xml"
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="adid_key">$GAID</string>
+    <boolean name="enable_limit_ad_tracking" value="false" />
+</map>
+EOF
+            chmod 660 "$gms_dir/shared_prefs/adid_settings.xml" 2>/dev/null || true
+            chown $(stat -c '%u:%g' "$gms_dir" 2>/dev/null || echo "1000:1000") "$gms_dir/shared_prefs/adid_settings.xml" 2>/dev/null || true
+        fi
+    done
 }

@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # XSent Spoof Shield - Hide Root & Anti-Detection Engine
 
-export PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:/data/adb/mksu/bin:/data/adb/sukisu/bin:/data/adb/ksud:/data/adb/bin:/sbin:/debug_ramdisk:/system/bin:/system/xbin:/vendor/bin:$PATH"
+export PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:/data/adb/mksu/bin:/data/adb/sukisu/bin:/data/adb/ksud:/data/adb/bin:/sbin:/debug_ramdisk:/system_ext/bin:/system_ext/xbin:/product/bin:/product/xbin:/system/bin:/system/xbin:/vendor/bin:$PATH"
 
 command -v resetprop >/dev/null 2>&1 || exit 0
 
@@ -59,14 +59,27 @@ apply_hide_root() {
 
     if [ -f "$CONFIG_DIR/shield_blacklist.txt" ]; then
         cp -f "$CONFIG_DIR/shield_blacklist.txt" /data/local/tmp/xsent_hide.list 2>/dev/null || true
-        chmod 0666 /data/local/tmp/xsent_hide.list 2>/dev/null || true
-        chcon u:object_r:shell_data_file:s0 /data/local/tmp/xsent_hide.list 2>/dev/null || true
+        chown root:root /data/local/tmp/xsent_hide.list 2>/dev/null || true
+        chmod 0600 /data/local/tmp/xsent_hide.list 2>/dev/null || true
+        chcon u:object_r:system_file:s0 /data/local/tmp/xsent_hide.list 2>/dev/null || true
     fi
 
-    # 1. Production Security Properties
+    # 1. Production Security & Locked Bootloader Properties
     resetprop ro.debuggable "0" 2>/dev/null
     resetprop ro.secure "1" 2>/dev/null
     resetprop ro.adb.secure "1" 2>/dev/null
+    resetprop ro.oem_unlock_supported "0" 2>/dev/null
+    resetprop ro.boot.warranty_bit "0" 2>/dev/null
+    resetprop ro.warranty_bit "0" 2>/dev/null
+    if [ "$(resetprop persist.sys.xsent.spoof_verified_boot 2>/dev/null)" = "on" ]; then
+        resetprop sys.oem_unlock_allowed "0" 2>/dev/null
+        resetprop ro.boot.verifiedbootstate "green" 2>/dev/null
+        resetprop ro.boot.flash.locked "1" 2>/dev/null
+        resetprop ro.boot.vbmeta.device_state "locked" 2>/dev/null
+        resetprop ro.boot.veritymode "enforcing" 2>/dev/null
+        resetprop vendor.boot.verifiedbootstate "green" 2>/dev/null
+        resetprop vendor.boot.vbmeta.device_state "locked" 2>/dev/null
+    fi
     resetprop ro.build.type "user" 2>/dev/null
     resetprop ro.build.tags "release-keys" 2>/dev/null
     resetprop ro.vendor.build.type "user" 2>/dev/null
@@ -75,6 +88,7 @@ apply_hide_root() {
     resetprop ro.system.build.tags "release-keys" 2>/dev/null
 
     # 2. SELinux Enforcing Cloak
+    resetprop --delete ro.build.selinux 2>/dev/null || true
     resetprop ro.boot.selinux "enforcing" 2>/dev/null
     resetprop persist.sys.selinux "enforcing" 2>/dev/null
 
@@ -90,6 +104,27 @@ apply_hide_root() {
             *) resetprop --delete "$key" 2>/dev/null || true ;;
         esac
     done
+
+    # 5. Hide leaked module/susfs bind mounts via KernelSU umount & ksu_susfs when available
+    KSU_BIN=""
+    for kb in /data/adb/ksu/bin/ksud /data/adb/ksud; do
+        [ -x "$kb" ] && KSU_BIN="$kb" && break
+    done
+    if command -v ksu_susfs >/dev/null 2>&1; then
+        ksu_susfs hide_sus_mnts_for_non_su_procs 1 >/dev/null 2>&1 || true
+        ksu_susfs umount_for_zygote_iso_service 1 >/dev/null 2>&1 || true
+    fi
+    if [ -n "$KSU_BIN" ] || command -v ksu_susfs >/dev/null 2>&1; then
+        awk '$4 ~ /\/adb\/modules\/|\/vendor\/susfs4ksu\// { print $5 }' /proc/1/mountinfo 2>/dev/null | sort -u | \
+        while IFS= read -r mp; do
+            [ -n "$mp" ] || continue
+            [ -n "$KSU_BIN" ] && "$KSU_BIN" kernel umount add "$mp" --flags 2 >/dev/null 2>&1 || true
+            command -v ksu_susfs >/dev/null 2>&1 && {
+                ksu_susfs add_try_umount "$mp" 1 >/dev/null 2>&1 || true
+                ksu_susfs add_sus_mount "$mp" >/dev/null 2>&1 || true
+            }
+        done
+    fi
 
     # Mount concealment follows the list owned by XSent Concealment. Identity
     # targets from XSent Manager are intentionally not imported here.

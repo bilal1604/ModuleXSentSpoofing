@@ -6,9 +6,10 @@ apply_global_props() {
     [ -z "$PROP_FILE" ] && PROP_FILE="/data/adb/xsent-spoof/system.prop"
     [ -f "$PROP_FILE" ] || return 0
 
-    SYSTEM_SYNC_MODE="$(sed -n 's/^persist\.sys\.xsent\.system_sync_mode=//p' "$PROP_FILE" | tail -n 1 | tr '[:upper:]' '[:lower:]')"
+    SYSTEM_SYNC_MODE="$(sed -n -e 's/^[pP][eE][rR][sS][iI][sS][tT]\.[sS][yY][sS]\.[xX][sS][eE][nN][tT]\.system_sync_mode=//p' "$PROP_FILE" | tail -n 1 | tr '[:upper:]' '[:lower:]')"
     case "$SYSTEM_SYNC_MODE" in
-        off|0|false|no) return 0 ;;
+        on|1|true|yes) ;;
+        *) return 0 ;;
     esac
 
     while IFS= read -r line || [ -n "$line" ]; do
@@ -23,8 +24,11 @@ apply_global_props() {
 
         [ -z "$key" ] && continue
 
-        # Ignore unsafe HAL, kernel, and SDK level overrides
+        # Ignore unsafe HAL, kernel, SDK level overrides, and already-loaded XSent props
         case "$key" in
+            persist.sys.[xX][sS][eE][nN][tT].*)
+                continue
+                ;;
             ro.board.platform|ro.hardware|ro.product.cpu.abi|ro.product.cpu.abilist|ro.zygote|ro.arch)
                 continue
                 ;;
@@ -34,6 +38,6 @@ apply_global_props() {
                 ;;
         esac
 
-        resetprop "$key" "$val" 2>/dev/null || true
+        resetprop -n "$key" "$val" 2>/dev/null || resetprop "$key" "$val" 2>/dev/null || true
     done < "$PROP_FILE"
 }

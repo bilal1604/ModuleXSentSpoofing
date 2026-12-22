@@ -16,7 +16,7 @@ fi
 mkdir -p "$CONFIG_DIR"
 
 # Auto-convert CRLF to pure Unix LF on installation (Magisk, KernelSU, APatch)
-for f in "$MODPATH"/*.sh "$MODPATH"/*/*.sh "$MODPATH"/module.prop "$MODPATH"/defaults.prop "$MODPATH"/runtime.prop "$MODPATH"/target.txt "$CONFIG_DIR"/system.prop "$CONFIG_DIR"/target.txt; do
+for f in "$MODPATH"/*.sh "$MODPATH"/*/*.sh "$MODPATH"/module.prop "$MODPATH"/defaults.prop "$MODPATH"/runtime.prop "$MODPATH"/sepolicy.rule "$MODPATH"/target.txt "$CONFIG_DIR"/system.prop "$CONFIG_DIR"/target.txt; do
     [ -f "$f" ] || continue
     tr -d '\r' < "$f" > "$f.tmp" && mv -f "$f.tmp" "$f" 2>/dev/null || sed -i 's/\r$//' "$f" 2>/dev/null || true
 done
@@ -71,24 +71,27 @@ fi
 # Never leave a root-level system.prop in the Magisk module. Magisk loads that
 # file automatically and would overwrite the user's persisted checkbox values.
 rm -f "$MODPATH/system.prop" 2>/dev/null || true
-[ -f "$MODPATH/keybox.xml" ] && [ ! -f "$CONFIG_DIR/keybox.xml" ] && cp "$MODPATH/keybox.xml" "$CONFIG_DIR/keybox.xml"
 [ -f "$MODPATH/target.txt" ] && [ ! -s "$CONFIG_DIR/target.txt" ] && cp "$MODPATH/target.txt" "$CONFIG_DIR/target.txt"
 [ -f "$CONFIG_DIR/target.txt" ] && cp "$CONFIG_DIR/target.txt" "$TARGET_TMP" 2>/dev/null
 
 chmod 700 "$CONFIG_DIR" 2>/dev/null
-chmod 0644 "$CONFIG_DIR/system.prop" "$CONFIG_DIR/target.txt" 2>/dev/null
-chmod 0644 "$TARGET_TMP" 2>/dev/null
-chmod 0666 /data/local/tmp/XSent_runtime.prop 2>/dev/null || true
-chmod 0600 "$CONFIG_DIR/keybox.xml" 2>/dev/null
+chmod 0600 "$CONFIG_DIR/system.prop" "$CONFIG_DIR/target.txt" 2>/dev/null
+chown root:root "$TARGET_TMP" 2>/dev/null || true
+chmod 0600 "$TARGET_TMP" 2>/dev/null
+chown root:radio /data/local/tmp/XSent_runtime.prop 2>/dev/null || true
+chmod 0640 /data/local/tmp/XSent_runtime.prop 2>/dev/null || true
 
-chmod -R 0755 "$MODPATH"/*.sh "$MODPATH"/core "$MODPATH"/global "$MODPATH"/framework "$MODPATH"/telephony "$MODPATH"/shield "$MODPATH"/location "$MODPATH"/clearing "$MODPATH"/airplane "$MODPATH"/scripts 2>/dev/null
+# Every runtime lane is executable/readable before service.sh sources it.
+# Keep this list explicit so a newly added backend cannot silently remain
+# mode 0644 and fail under KernelSU SELinux rules.
+chmod -R 0755 "$MODPATH"/*.sh "$MODPATH"/core "$MODPATH"/global "$MODPATH"/framework "$MODPATH"/telephony "$MODPATH"/shield "$MODPATH"/location "$MODPATH"/clearing "$MODPATH"/airplane "$MODPATH"/scripts "$MODPATH"/common "$MODPATH"/runtime "$MODPATH"/backends "$MODPATH"/identity "$MODPATH"/identifiers "$MODPATH"/modes 2>/dev/null
 
 # Install or update the companion app while Android is running. Root managers
 # may also flash modules from recovery, where Package Manager is unavailable;
 # service.sh retries the same operation after Android finishes booting.
-if [ -s "$MODPATH/xsent.apk" ] && [ -x "$MODPATH/scripts/install_xsent_apk.sh" ]; then
-    ui_print "- Installing XSent companion app"
-    "$MODPATH/scripts/install_xsent_apk.sh" || \
+if [ -s "$MODPATH/xsent.apk" ] && [ -f "$MODPATH/scripts/install_xsent_apk.sh" ]; then
+    ui_print "- Installing / updating XSent companion app..."
+    sh "$MODPATH/scripts/install_xsent_apk.sh" || \
         ui_print "- XSent APK installation queued for the next boot"
 else
     abort "XSent companion APK is missing from this module ZIP"
