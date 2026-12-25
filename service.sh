@@ -80,7 +80,7 @@ ensure_framework_registry() {
     # Built-in verification readers are scoped so Fast Sync can be verified
     # without falling back to Sentinel's risky global radio writes. They are
     # not general target apps and do not expand the user's app scope.
-    for PACKAGE in com.android.settings com.android.phone com.android.server.telecom com.google.android.dialer flar2.devcheck krypton.tbsafetychecker; do
+    for PACKAGE in com.android.settings com.android.phone com.android.server.telecom com.android.dialer com.google.android.dialer com.samsung.android.dialer com.miui.dialer com.oplus.dialer flar2.devcheck krypton.tbsafetychecker; do
         case ",$SCOPE," in
             *,"$PACKAGE",*) ;;
             *) SCOPE="${SCOPE:+$SCOPE,}$PACKAGE" ;;
@@ -98,10 +98,10 @@ ensure_framework_registry() {
     chmod 0640 /data/local/tmp/spoof_targets.list 2>/dev/null || true
     chcon u:object_r:system_file:s0 /data/local/tmp/spoof_targets.list 2>/dev/null || true
 
-    # Keep dialer visible to the Binder-side telephony spoofer, but exclude it
-    # from ART/native injection. The ROM's dialer rejects the remote loader.
+    # Keep telecom out of general ART injection; dialer processes use
+    # XSent's lightweight client-only TelephonyManager lane for *#06# Fast Sync.
     INJECT_SCOPE="$(printf '%s\n' "$SCOPE" | tr ',' '\n' |
-        grep -v -E '^(com\.android\.dialer|com\.google\.android\.dialer|com\.android\.server\.telecom)$' |
+        grep -v -E '^(com\.android\.server\.telecom)$' |
         paste -sd, -)"
 
     # Stage a world-readable copy of the module APK with a safe SELinux label
